@@ -1,139 +1,111 @@
-<div align="center">
-  <h1>Base58 Turbo</h1>
-  <p><strong>A high-throughput Rust Base58 codec with scalar kernels. 100% safe Rust, <code>#![forbid(unsafe_code)]</code>.</strong></p>
+# base58-turbo
 
-  [![Crates.io](https://img.shields.io/crates/v/base58-turbo.svg?style=for-the-badge&color=fc8d62)](https://crates.io/crates/base58-turbo)
-  [![License](https://img.shields.io/crates/l/base58-turbo.svg?style=for-the-badge&color=8da0cb)](https://crates.io/crates/base58-turbo)
-  [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg?style=for-the-badge&color=66c2a5)](https://github.com/rust-secure-code/safety-dance/)
-</div>
+[![crates.io](https://img.shields.io/crates/v/base58-turbo)](https://crates.io/crates/base58-turbo)
+[![docs.rs](https://img.shields.io/docsrs/base58-turbo)](https://docs.rs/base58-turbo)
+[![MSRV](https://img.shields.io/crates/msrv/base58-turbo)](https://crates.io/crates/base58-turbo)
+[![License](https://img.shields.io/crates/l/base58-turbo)](https://crates.io/crates/base58-turbo)
 
-<br/>
+**A Base58 codec that decodes past 1.5 GiB/s, in 100% safe Rust.**
 
-`base58-turbo` targets systems where CPU cycles are scarce. Every build is `#![forbid(unsafe_code)]` — there is no `unsafe` anywhere in the crate, on any target or feature combination. See [Safety & Verification](#safety--verification).
+* **Fast.** 80–95% faster than `bs58` and `base58` at every payload size, and faster than
+  `five8` on decode.
+* **Safe.** `#![forbid(unsafe_code)]` on every target and feature combination. The speed
+  comes from the base-conversion algorithm, not from pointer tricks.
+* **Every common alphabet.** Bitcoin, Monero, Ripple and Flickr, or your own. Monero's
+  block-chunked format has its own `xmr` module.
+* **`no_std`.** The `_into` APIs need no allocator.
 
-`base58-turbo` beats `bs58`, `base58`, and `base58-monero` at every measured payload size. It also beats `five8` on decode, with mixed encode results. See [Benchmarks](#benchmarks).
-
-## Quick Start
-
-### Encoding
+## Quick start
 
 ```rust
 use base58_turbo::BITCOIN;
 
-let encoded = BITCOIN.encode(b"Hello World").unwrap(); // Result<String, Error>
+let encoded = BITCOIN.encode(b"Hello World").unwrap(); // String
 assert_eq!(encoded, "JxF12TrwUP45BMd");
-```
 
-### Decoding
-
-```rust
-use base58_turbo::BITCOIN;
-
-let decoded = BITCOIN.decode("JxF12TrwUP45BMd").unwrap(); // Result<Vec<u8>, Error>
+let decoded = BITCOIN.decode(&encoded).unwrap(); // Vec<u8>
 assert_eq!(decoded, b"Hello World");
 ```
 
-### Zero-Allocation (Stack)
-
-For hot paths where heap allocation is too slow, write directly to a stack buffer:
+### Without allocating
 
 ```rust
 use base58_turbo::BITCOIN;
 
 let mut output = [0u8; 64];
-let len = BITCOIN.encode_into(b"Hello World", &mut output).unwrap(); // Result<usize, Error>
-assert_eq!(std::str::from_utf8(&output[..len]).unwrap(), "JxF12TrwUP45BMd");
+let len = BITCOIN.encode_into(b"Hello World", &mut output).unwrap();
+assert_eq!(&output[..len], b"JxF12TrwUP45BMd");
 ```
 
-### Native Monero Chunking (XMR)
+### Monero
 
-Native support for Monero's block-chunked Base58 format (8-byte blocks padded to 11 characters):
+Monero splits the input into 8-byte blocks, each padded to 11 characters:
 
 ```rust
 use base58_turbo::xmr;
 
-let payload = b"Hello World"; // Typically 69-byte addresses
-let encoded = xmr::encode(payload).unwrap(); // Result<String, Error>
-let decoded = xmr::decode(&encoded).unwrap(); // Result<Vec<u8>, Error>
+let encoded = xmr::encode(b"Hello World").unwrap();
+assert_eq!(xmr::decode(&encoded).unwrap(), b"Hello World");
 ```
 
-Zero-allocation `xmr::encode_into` / `xmr::decode_into` are also provided.
+`xmr::encode_into` and `xmr::decode_into` don't allocate.
 
-## Engines
+### Engines
 
-- `BITCOIN`: Standard Bitcoin alphabet.
-- `MONERO`: Monero alphabet.
-- `RIPPLE`: Ripple alphabet.
-- `FLICKR`: Flickr alphabet.
-- `Engine::new(&[u8; 58])`: Custom alphabets.
-
-## Compatibility & Stability
-
-**MSRV:** Rust 1.87.0 or newer.
-
-**API stability:** Follows Semantic Versioning; while the crate is `0.x`, breaking changes bump the minor version. See [CHANGELOG.md](CHANGELOG.md).
+`BITCOIN`, `MONERO`, `RIPPLE` and `FLICKR` are built in. `Engine::new(&[u8; 58])` takes a
+custom alphabet.
 
 ## Benchmarks
 
-These results come from `cargo bench` on an AWS `c8a.large` (AMD EPYC 9R45). Throughput is the measured median, while the "faster" percentages compare time per operation and are rounded conservatively in the competing library's favor. Results will vary by CPU and input. `five8` only provides fixed-width 32/64-byte codecs.
+`cargo bench` on an AWS `c8a.large` (AMD EPYC 9R45, Zen 5). Throughput is the median; the
+"faster" figures compare time per operation and are rounded in the competitor's favor.
+`five8` only does fixed 32- and 64-byte inputs.
 
-### Standard Base58
+| Payload | Encode | vs `bs58` | vs `five8` | Decode | vs `bs58` | vs `five8` |
+| :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 B | 528 MiB/s | ~85% | — | 890 MiB/s | ~80% | — |
+| 32 B | 663 MiB/s | ~95% | ~10% slower | 868 MiB/s | ~85% | ~25% |
+| 64 B | 757 MiB/s | ~95% | ~10% | 1,011 MiB/s | ~90% | ~55% |
+| 128 B | 365 MiB/s | ~95% | — | 958 MiB/s | ~95% | — |
 
-#### Encode
+`base58` lands within ~10 points of `bs58` at every size. Monero's `xmr` module encodes at
+0.9–1.5 GiB/s and decodes at 1.4–2.4 GiB/s, 85–90% faster than `base58-monero` in both
+directions.
 
-| Payload | Turbo throughput | vs `bs58` | vs `base58` | vs `five8` |
-| :---: | ---: | ---: | ---: | ---: |
-| 16 B | 528 MiB/s | ~85% faster | ~90% faster | — |
-| 32 B | 663 MiB/s | ~95% faster | ~95% faster | ~10% slower |
-| 48 B | 622 MiB/s | ~95% faster | ~95% faster | — |
-| 64 B | 757 MiB/s | ~95% faster | ~95% faster | ~10% faster |
-| 128 B | 365 MiB/s | ~95% faster | ~95% faster | — |
+<details>
+<summary>Reproducing</summary>
 
-#### Decode
-
-| Payload | Turbo throughput | vs `bs58` | vs `base58` | vs `five8` |
-| :---: | ---: | ---: | ---: | ---: |
-| 16 B | 890 MiB/s | ~80% faster | ~90% faster | — |
-| 32 B | 868 MiB/s | ~85% faster | ~90% faster | ~25% faster |
-| 48 B | 843 MiB/s | ~90% faster | ~90% faster | — |
-| 64 B | 1,011 MiB/s | ~90% faster | ~90% faster | ~55% faster |
-| 128 B | 958 MiB/s | ~95% faster | ~90% faster | — |
-
-### Monero Base58
-
-XMR uses block-chunked Base58, so Turbo XMR is compared separately with `base58-monero`.
-
-| Payload | Encode throughput | Encode vs `base58-monero` | Decode throughput | Decode vs `base58-monero` |
-| :---: | ---: | ---: | ---: | ---: |
-| 16 B | 924 MiB/s | ~90% faster | 1.42 GiB/s | ~85% faster |
-| 32 B | 1.25 GiB/s | ~90% faster | 1.85 GiB/s | ~85% faster |
-| 48 B | 1.33 GiB/s | ~90% faster | 2.05 GiB/s | ~90% faster |
-| 64 B | 1.38 GiB/s | ~90% faster | 2.17 GiB/s | ~90% faster |
-| 128 B | 1.47 GiB/s | ~90% faster | 2.43 GiB/s | ~90% faster |
-
-Reproduce from a checkout with nothing else running:
+From a checkout, with nothing else running:
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" BENCH_TARGET=all cargo bench
 ```
 
-## Safety & Verification
+</details>
 
-`#![forbid(unsafe_code)]` applies unconditionally in `lib.rs`: no feature flag, target, or configuration reintroduces `unsafe`. The compiler rejects any `unsafe` block anywhere in the crate — no pointer arithmetic, no manually-asserted invariant to audit. Performance comes entirely from the base conversion algorithm and from shaping the hot loops so the compiler can drop bounds checks on its own.
+## Safety
 
-The test suite guards against ordinary logic bugs: exact conformance vectors, every kernel-dispatch and scratch-buffer boundary, and randomized cross-validation against `bs58`, `base58`, `five8`, and `base58-monero`. See [.github/workflows/tests.yml](.github/workflows/tests.yml).
+`#![forbid(unsafe_code)]` is unconditional: no feature, target or configuration brings
+`unsafe` back. The hot loops are shaped so the compiler can drop bounds checks on its own.
 
-**Not constant-time.** Running time depends on the data (leading zeros, output length, where an invalid character sits), and stack scratch is not zeroed afterwards. Do not use it on secret material, such as private keys, where timing or memory disclosure matters.
+Tests cover conformance vectors, every kernel-dispatch and scratch-buffer boundary, and
+randomized cross-checks against `bs58`, `base58`, `five8` and `base58-monero`.
 
-## Feature Flags
+**Not constant-time.** Running time depends on the data, and stack scratch isn't zeroed.
+Don't use it on secrets such as private keys where timing or memory disclosure matters.
 
-| Feature | Default | Description |
-| :--- | :---: | :--- |
-| `std` | Yes | `String`/`Vec` support; disable for `no_std` |
+## FAQ
+
+**MSRV?** Rust 1.87.
+
+**`no_std`?** Disable the default `std` feature. The allocating `encode` / `decode` go away
+and the `_into` APIs remain.
+
+**Stability?** Semantic Versioning. While at `0.x`, breaking changes bump the minor
+version.
 
 ## License
 
-Licensed under the [0BSD license](https://tee-git.com/hacer-bark/base58-turbo/blob/main/LICENSE).
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
-this crate shall be licensed as above, without any additional terms or conditions.
+Licensed under [0BSD](https://opensource.org/license/0bsd). Unless you explicitly state
+otherwise, any contribution intentionally submitted for inclusion in this crate shall be
+licensed as above, without any additional terms or conditions.
