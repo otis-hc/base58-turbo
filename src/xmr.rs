@@ -60,6 +60,16 @@ pub const fn decoded_len(input_len: usize) -> Option<usize> {
 ///
 /// Returns [`Error::BufferTooSmall`] if `output` is shorter than
 /// [`encoded_len`] of the input.
+///
+/// # Examples
+///
+/// ```rust
+/// use base58_turbo::xmr;
+///
+/// let mut output = [0u8; 11];
+/// let len = xmr::encode_into([0u8; 8], &mut output).unwrap();
+/// assert_eq!(&output[..len], b"11111111111");
+/// ```
 pub fn encode_into<T: AsRef<[u8]>>(input: T, output: &mut [u8]) -> Result<usize, Error> {
     let input = input.as_ref();
     let len = encoded_len(input.len());
@@ -96,6 +106,16 @@ pub fn encode_into<T: AsRef<[u8]>>(input: T, output: &mut [u8]) -> Result<usize,
 /// a character outside the alphabet, or has a block whose value overflows its
 /// byte width, or [`Error::BufferTooSmall`] if `output` is shorter than
 /// [`decoded_len`] of the input.
+///
+/// # Examples
+///
+/// ```rust
+/// use base58_turbo::xmr;
+///
+/// let mut output = [0u8; 8];
+/// let len = xmr::decode_into("11111111112", &mut output).unwrap();
+/// assert_eq!(&output[..len], &[0, 0, 0, 0, 0, 0, 0, 1]);
+/// ```
 pub fn decode_into<T: AsRef<[u8]>>(input: T, output: &mut [u8]) -> Result<usize, Error> {
     let input = input.as_ref();
     let len = decoded_len(input.len()).ok_or(Error::InvalidCharacter)?;

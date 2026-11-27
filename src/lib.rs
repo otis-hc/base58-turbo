@@ -2,7 +2,7 @@
 //!
 //! [![Crates.io](https://img.shields.io/crates/v/base58-turbo.svg)](https://crates.io/crates/base58-turbo)
 //! [![Documentation](https://docs.rs/base58-turbo/badge.svg)](https://docs.rs/base58-turbo)
-//! [![License](https://img.shields.io/badge/license-0BSD-blue)](https://tee-git.com/hacer-bark/base58-turbo/blob/main/LICENSE)
+//! [![License](https://img.shields.io/badge/license-0BSD%20OR%20Apache--2.0-blue)](https://tee-git.com/hacer-bark/base58-turbo)
 //! [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 //!
 //! A high-performance Base58 encoder/decoder for Rust, optimized for high-throughput systems.
@@ -43,6 +43,17 @@
 //! assert_eq!(encoded, "JxF12TrwUP45BMd");
 //! ```
 //!
+//! ### Monero
+//!
+//! Monero's block-chunked format lives in the [`xmr`] module.
+//!
+//! ```rust
+//! use base58_turbo::xmr;
+//!
+//! let encoded = xmr::encode(b"Hello World").unwrap();
+//! assert_eq!(xmr::decode(&encoded).unwrap(), b"Hello World");
+//! ```
+//!
 //! ## Feature Flags
 //!
 //! This crate is lightweight and configurable via Cargo features:
@@ -70,6 +81,7 @@
 //! where timing or memory disclosure matters.
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(issue_tracker_base_url = "https://tee-git.com/hacer-bark/base58-turbo/issues/")]
 #![forbid(elided_lifetimes_in_paths, unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
@@ -85,7 +97,7 @@ mod encode;
 
 use decode::decode_slice;
 #[cfg(feature = "std")]
-use decode::decode_slice_unbounded;
+use decode::{MAX_FIT_CHARS, decode_slice_unbounded};
 use encode::encode_slice;
 #[cfg(feature = "std")]
 use encode::encode_slice_unbounded;
@@ -191,7 +203,7 @@ impl Config {
     }
 }
 
-// Only the alphabet: the lookup tables are derived from it and run to ~35 KB.
+// Only the alphabet: the lookup tables are derived from it and run to ~11 KB.
 impl core::fmt::Debug for Config {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Config")
@@ -308,12 +320,29 @@ const fn gen_lut_squared(alphabet: &[u8; 58]) -> [u16; 3364] {
 // ======================================================================
 
 impl Engine {
-    /// Constructs a new Engine with a custom alphabet.
+    /// Constructs a new Engine with a custom alphabet, where `alphabet[d]` is the
+    /// character for digit `d`.
     ///
     /// # Errors
     ///
     /// Returns [`Error::WrongAlphabet`] if the alphabet contains a non-ASCII byte
     /// or a duplicate character.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use base58_turbo::Engine;
+    ///
+    /// // Built at compile time, like the predefined engines.
+    /// static REVERSED: Engine =
+    ///     match Engine::new(b"zyxwvutsrqponmkjihgfedcbaZYXWVUTSRQPNMLKJHGFEDCBA987654321") {
+    ///         Ok(e) => e,
+    ///         Err(_) => panic!("invalid alphabet"),
+    ///     };
+    ///
+    /// assert_eq!(REVERSED.encode([0, 0, 57]).unwrap(), "zz1");
+    /// assert!(Engine::new(&[b'a'; 58]).is_err());
+    /// ```
     pub const fn new(alphabet: &[u8; 58]) -> Result<Self, Error> {
         match Config::new(alphabet) {
             Ok(c) => Ok(Self { config: c }),
@@ -386,8 +415,9 @@ impl Engine {
         encode::encoded_len(input_len)
     }
 
-    /// Returns an upper bound on the decoded length: the input length, since each
-    /// leading zero character decodes to one zero byte.
+    /// Returns an upper bound on the decoded length: the input length. A leading
+    /// zero character decodes to exactly one byte, any other to under one
+    /// (`log2(58) / 8 ≈ 0.73`).
     #[inline]
     #[must_use]
     pub const fn decoded_len(&self, input_len: usize) -> usize {
@@ -409,6 +439,16 @@ impl Engine {
     /// Returns [`Error::InputTooBig`] if `input` exceeds 1024 bytes, or
     /// [`Error::BufferTooSmall`] if `output` is shorter than
     /// [`Engine::encoded_len`] of the input.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use base58_turbo::BITCOIN;
+    ///
+    /// let mut output = [0u8; 16];
+    /// let len = BITCOIN.encode_into(b"Hello World", &mut output).unwrap();
+    /// assert_eq!(&output[..len], b"JxF12TrwUP45BMd");
+    /// ```
     #[inline]
     pub fn encode_into<T: AsRef<[u8]>>(&self, input: T, output: &mut [u8]) -> Result<usize, Error> {
         encode_slice(input.as_ref(), output, &self.config)
@@ -427,6 +467,17 @@ impl Engine {
     /// more than 1024 bytes, [`Error::BufferTooSmall`] if `output` is shorter than
     /// `input`, or [`Error::InvalidCharacter`] if `input` contains a character
     /// outside the alphabet.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use base58_turbo::BITCOIN;
+    ///
+    /// let input = "JxF12TrwUP45BMd";
+    /// let mut output = [0u8; 15]; // `decoded_len(input.len())`
+    /// let len = BITCOIN.decode_into(input, &mut output).unwrap();
+    /// assert_eq!(&output[..len], b"Hello World");
+    /// ```
     #[inline]
     pub fn decode_into<T: AsRef<[u8]>>(&self, input: T, output: &mut [u8]) -> Result<usize, Error> {
         let input = input.as_ref();
@@ -459,6 +510,14 @@ impl Engine {
     ///
     /// Returns [`Error::InputTooBig`] only if the output or scratch would exceed
     /// `isize::MAX` bytes, which needs an input of about 1 GB on a 32-bit target.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use base58_turbo::BITCOIN;
+    ///
+    /// assert_eq!(BITCOIN.encode(b"Hello World").unwrap(), "JxF12TrwUP45BMd");
+    /// ```
     #[inline]
     #[cfg(feature = "std")]
     pub fn encode<T: AsRef<[u8]>>(&self, input: T) -> Result<String, Error> {
@@ -493,6 +552,15 @@ impl Engine {
     ///
     /// Returns [`Error::InvalidCharacter`] if `input` contains a character outside
     /// the alphabet.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use base58_turbo::BITCOIN;
+    ///
+    /// assert_eq!(BITCOIN.decode("JxF12TrwUP45BMd").unwrap(), b"Hello World");
+    /// assert!(BITCOIN.decode("0OIl").is_err());
+    /// ```
     #[inline]
     #[cfg(feature = "std")]
     pub fn decode<T: AsRef<[u8]>>(&self, input: T) -> Result<Vec<u8>, Error> {
@@ -504,7 +572,14 @@ impl Engine {
         let max_len = self.decoded_len(input.len());
         let mut out = vec![0u8; max_len];
 
-        let actual_len = match self.decode_into(input, &mut out) {
+        // Longer inputs only fit the stack path through leading zeros, and a
+        // failed attempt would cost nearly a whole decode.
+        let bounded = if input.len() <= MAX_FIT_CHARS {
+            self.decode_into(input, &mut out)
+        } else {
+            Err(Error::InputTooBig)
+        };
+        let actual_len = match bounded {
             Err(Error::InputTooBig) => decode_slice_unbounded(input, &mut out, &self.config)?,
             result => result?,
         };

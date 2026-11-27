@@ -1,17 +1,21 @@
 [package]
 name = "base58-turbo"
-version = "0.4.1"
+version = "0.4.2"
 rust-version = "1.87"
 edition = "2024"
 readme = "README.md"
 authors = ["Hacer-Bark <hacer.bark@proton.me>"]
-license = "0BSD"
-description = "A Rust Base58 codec that decodes past 1.5 GiB/s, 100% safe Rust."
+license = "0BSD OR Apache-2.0"
+description = "A Base58 codec that decodes at ~1 GiB/s, in 100% safe Rust."
 repository = "https://tee-git.com/hacer-bark/base58-turbo"
 documentation = "https://docs.rs/base58-turbo"
 keywords = ["base58", "encoding", "decoding", "performance", "crypto"]
 categories = ["encoding", "cryptography", "no-std"]
 exclude = ["benches/scripts/", "benches/results/"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["std"]

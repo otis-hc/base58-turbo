@@ -17,6 +17,11 @@ const LARGE_WORDS: usize = 132; // <= 2048 chars
 /// Hard cap on the decoded size, in u64 words (1024 bytes).
 const MAX_WORDS: usize = 128;
 
+/// Longest payload that always fits `MAX_WORDS`: `floor(8192 / log2(58))`.
+/// Anything longer is rejected by [`decode_slice`] only after most of the work.
+#[cfg(feature = "std")]
+pub(crate) const MAX_FIT_CHARS: usize = 1398;
+
 const _: () = assert!(MAX_WORDS + 2 <= LARGE_WORDS, "large class too tight");
 
 /// Any bit at or above this one in a group sum means the group held a character
@@ -691,14 +696,16 @@ mod tests {
         );
     }
 
+    /// The largest payload of `MAX_FIT_CHARS` characters fits; one more does not.
     #[test]
-    fn decode_into_rejects_payload_over_1024_bytes() {
-        // 1400 non-zero characters decode to well over 1024 bytes, while the
-        // input itself is under the 2048-character `_into` ceiling.
-        let text = "z".repeat(1400);
-        let mut out = vec![0u8; text.len()];
+    #[cfg(feature = "std")]
+    fn max_fit_chars_is_exact() {
+        let mut out = vec![0u8; 2048];
+        let fits = "z".repeat(MAX_FIT_CHARS);
+        assert_eq!(BITCOIN.decode_into(&fits, &mut out), Ok(1024));
+        let over = "z".repeat(MAX_FIT_CHARS + 1);
         assert_eq!(
-            BITCOIN.decode_into(&text, &mut out),
+            BITCOIN.decode_into(&over, &mut out),
             Err(Error::InputTooBig)
         );
     }

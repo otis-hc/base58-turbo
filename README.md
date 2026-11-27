@@ -5,7 +5,7 @@
 [![MSRV](https://img.shields.io/crates/msrv/base58-turbo)](https://crates.io/crates/base58-turbo)
 [![License](https://img.shields.io/crates/l/base58-turbo)](https://crates.io/crates/base58-turbo)
 
-**A Base58 codec that decodes past 1.5 GiB/s, in 100% safe Rust.**
+**A Base58 codec that decodes at ~1 GiB/s (Monero blocks past 1.4 GiB/s), in 100% safe Rust.**
 
 * **Fast.** 80–95% faster than `bs58` and `base58` at every payload size, and faster than
   `five8` on decode.
@@ -106,6 +106,8 @@ version.
 
 ## License
 
-Licensed under [0BSD](https://opensource.org/license/0bsd). Unless you explicitly state
-otherwise, any contribution intentionally submitted for inclusion in this crate shall be
-licensed as above, without any additional terms or conditions.
+Licensed under either [0BSD](https://opensource.org/license/0bsd) or
+[Apache-2.0](https://opensource.org/license/apache-2-0), at your option. Unless
+you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in this crate shall be licensed as above, without any additional
+terms or conditions.

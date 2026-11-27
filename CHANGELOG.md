@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.4.2
+
+### Changed
+
+- License changed from `0BSD` to `0BSD OR Apache-2.0`.
+- `Engine::decode` sends inputs over 1398 characters, the longest that always
+  fit the 1024-byte stack path, straight to the heap path. Inputs of 1399 to
+  2048 characters used to be decoded twice and are now about 2x faster.
+- docs.rs labels `std`-only items, and every public encode/decode function has
+  an example.
+- The headline speed claim now matches the benchmarks: ~1 GiB/s decode, with
+  only the `xmr` module past 1.4 GiB/s.
+
+### Fixed
+
+- The crate docs' license badge linked to the removed `LICENSE` file.
+- `Engine::decoded_len` docs gave the wrong reason for the bound.
+
 ## 0.4.1
 
 ### Changed
