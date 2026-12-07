@@ -6,10 +6,12 @@ use crate::{Config, Error, POW_58, RADIX_58_4, RADIX_58_5};
 // Table Generation
 // ----------------------------------------------------------------------
 
-/// Weights converting big-endian u32 words into big-endian Base 58^5 digits:
+/// Weights converting big-endian u32 words into big-endian Base `radix` digits:
 /// `table[i][k]` is word `i`'s contribution to digit `k`.
 #[allow(clippy::cast_possible_truncation)]
-const fn generate_weights<const INPUTS: usize, const OUTPUTS: usize>() -> [[u32; OUTPUTS]; INPUTS] {
+const fn generate_weights<const INPUTS: usize, const OUTPUTS: usize>(
+    radix: u64,
+) -> [[u32; OUTPUTS]; INPUTS] {
     let mut table = [[0u32; OUTPUTS]; INPUTS];
     let mut val = [0u32; 24];
     val[0] = 1;
@@ -27,8 +29,8 @@ const fn generate_weights<const INPUTS: usize, const OUTPUTS: usize>() -> [[u32;
             while j > 0 {
                 j -= 1;
                 let current = (temp_val[j] as u64) + (rem << 32);
-                temp_val[j] = (current / RADIX_58_5) as u32;
-                rem = current % RADIX_58_5;
+                temp_val[j] = (current / radix) as u32;
+                rem = current % radix;
             }
             table[row_idx][col_idx] = rem as u32;
         }
@@ -79,7 +81,7 @@ const COMBA_MIN_LIMBS: usize = 32;
 /// 2^512, the per-block multiplier for the 64-byte Horner loop.
 const P_512: [u32; 18] = pow2_512_base_58_5();
 
-const TABLE_64: [[u32; 18]; 16] = generate_weights::<16, 18>();
+const TABLE_64: [[u32; 18]; 16] = generate_weights::<16, 18>(RADIX_58_5);
 
 /// Accumulator lanes for the 64-byte kernel, and the zero columns that pad
 /// [`TABLE_64`]'s 18 up to a whole number of them.
@@ -96,6 +98,24 @@ const TABLE_64_G: [[[u32; 4]; LANES]; 16] = {
         let mut k = 0;
         while k < 18 {
             t[i][(G_PAD + k) / 4][(G_PAD + k) % 4] = TABLE_64[i][k];
+            k += 1;
+        }
+        i += 1;
+    }
+    t
+};
+
+/// Base 58^4 weights for inputs under 64 bytes, in 4-wide lanes like
+/// [`TABLE_64_G`]. Sixteen rows of products fit a u64 column (at most 2^59.5),
+/// and a digit is two entries of `lut_58_squared`.
+const TABLE_SMALL: [[[u32; 4]; 6]; 16] = {
+    let flat: [[u32; 24]; 16] = generate_weights::<16, 24>(RADIX_58_4);
+    let mut t = [[[0u32; 4]; 6]; 16];
+    let mut i = 0;
+    while i < 16 {
+        let mut k = 0;
+        while k < 24 {
+            t[i][k / 4][k % 4] = flat[i][k];
             k += 1;
         }
         i += 1;
@@ -308,8 +328,7 @@ fn sweep_64(acc: &mut [[u64; 4]; LANES]) {
     debug_assert_eq!(carry, 0, "the top digit absorbs the final carry");
 }
 
-/// Encodes 64 bytes, or a shorter input zero-extended to 64, so the leading zero
-/// digits still need trimming.
+/// Encodes 64 bytes.
 #[inline]
 fn encode_fixed_64(src: &[u8; 64], dst: &mut [u8], config: &Config) -> usize {
     let acc = matrix_64(src);
@@ -331,40 +350,22 @@ fn encode_fixed_64(src: &[u8; 64], dst: &mut [u8], config: &Config) -> usize {
 }
 
 // ----------------------------------------------------------------------
-// Small-Input Matrix Kernel (<= 56 bytes)
+// Small-Input Matrix Kernel (< 64 bytes)
 // ----------------------------------------------------------------------
 //
-// The input is right-aligned into the low rows of `TABLE_64`, and `W` is a const
-// generic, so each width gets its own fully unrolled dot product instead of the
-// general kernel's serial divisions.
+// The input is right-aligned into the low rows of `TABLE_SMALL`, and `W` is a
+// const generic, so each width gets its own fully unrolled dot product. Base
+// 58^4 makes emission two table lookups per four characters.
 
-/// Digit count per width, rounded up to whole 4-wide lanes: a scalar remainder
-/// measured 1.7x slower at W = 12.
-const DIGITS_FOR_W: [usize; 15] = [0, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 16, 16, 16, 16];
+/// Lanes of [`TABLE_SMALL`] that `W` words reach.
+const LANES_FOR_W: [usize; 17] = [0, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6];
 
-/// The bottom-right `W x D` corner of [`TABLE_64`]. The dropped columns are all
-/// zero, since `2^(32*W)` needs at most `D` digits.
-const fn sub_table<const W: usize, const D: usize>() -> [[u32; D]; W] {
-    let mut t = [[0u32; D]; W];
-    let mut r = 0;
-    while r < W {
-        let mut c = 0;
-        while c < D {
-            t[r][c] = TABLE_64[16 - W + r][18 - D + c];
-            c += 1;
-        }
-        r += 1;
-    }
-    t
-}
+/// Digits that `W` words can fill: the least `L` with `58^(4L) >= 2^(32W)`.
+const LIVE_FOR_W: [usize; 17] = [0, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 16, 17, 18, 20, 21, 22];
 
-/// Carrier for the per-`(W, D)` sub-table, since a fn-local item cannot use the
-/// fn's generics.
-struct Tab<const W: usize, const D: usize>;
-
-impl<const W: usize, const D: usize> Tab<W, D> {
-    const T: [[u32; D]; W] = sub_table::<W, D>();
-}
+/// Digits that `W` words with a nonzero top byte always fill below the leading
+/// one: the least `L` with `58^(4(L+1)) > 2^(32W-32)`.
+const FULL_FOR_W: [usize; 17] = [0, 0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 15, 16, 17, 19, 20];
 
 /// Loads `src` right-aligned into `W` big-endian words; the top word takes the
 /// 1 to 4 leading bytes.
@@ -373,11 +374,12 @@ fn load_words<const W: usize>(src: &[u8]) -> [u32; W] {
     let mut words = [0u32; W];
     let head = src.len() - 4 * (W - 1);
 
-    let mut top = 0u32;
-    for &b in &src[..head] {
-        top = (top << 8) | u32::from(b);
-    }
-    words[0] = top;
+    words[0] = if W == 1 {
+        src.iter().fold(0, |top, &b| (top << 8) | u32::from(b))
+    } else {
+        // The first four bytes, minus those that belong to the next word.
+        load_be_u32(src) >> (8 * (4 - head))
+    };
 
     for (slot, chunk) in words[1..].iter_mut().zip(src[head..].chunks_exact(4)) {
         let bytes: [u8; 4] = chunk.try_into().unwrap_or_else(|_| unreachable!());
@@ -386,86 +388,150 @@ fn load_words<const W: usize>(src: &[u8]) -> [u32; W] {
     words
 }
 
-/// Matrix-multiplies `W` right-aligned words into `D` normalized, big-endian
-/// Base 58^5 digits.
-///
-/// Up to 11 rows fit a u64 column, so `W >= 12` runs as two halves with a
-/// sweep in between.
+/// Matrix-multiplies `W` words into `4G` big-endian Base 58^4 digits, of which
+/// the low `LIVE_FOR_W[W]` come out normalized and the rest zero.
 #[inline]
-fn matrix<const W: usize, const D: usize>(words: &[u32; W]) -> [u64; D] {
-    let table = &Tab::<W, D>::T;
-    let mut acc = [0u64; D];
-
-    let first = if W <= 11 { 0 } else { W / 2 };
-
-    for (k, slot) in acc.iter_mut().enumerate() {
-        let mut sum = 0u64;
-        for (&x, row) in words[first..].iter().zip(table[first..].iter()) {
-            sum += u64::from(x) * u64::from(row[k]);
-        }
-        *slot = sum;
-    }
-
-    if first != 0 {
-        sweep(&mut acc);
-        for (k, slot) in acc.iter_mut().enumerate() {
-            let mut sum = 0u64;
-            for (&x, row) in words[..first].iter().zip(table[..first].iter()) {
-                sum += u64::from(x) * u64::from(row[k]);
+fn matrix<const W: usize, const G: usize>(words: &[u32; W]) -> [[u64; 4]; G] {
+    let mut acc = [[0u64; 4]; G];
+    let mut madd = |i: usize| {
+        let x = u64::from(words[i]);
+        let row = &TABLE_SMALL[16 - W + i];
+        for (g, lane) in acc.iter_mut().enumerate() {
+            for l in 0..4 {
+                lane[l] += x * u64::from(row[6 - G + g][l]);
             }
-            *slot += sum;
         }
+    };
+    // Runs of at most 8 rows: a longer one is not unrolled, and is then
+    // vectorized across rows into gathers, about 8x slower.
+    for i in 0..W.min(8) {
+        madd(i);
+    }
+    for i in 8..W {
+        madd(i);
     }
 
-    sweep(&mut acc);
+    let live = LIVE_FOR_W[W];
+    sweep(&mut acc.as_flattened_mut()[4 * G - live..]);
     acc
 }
 
-/// Carry-normalizes big-endian Base 58^5 digits in place.
+/// Carry-normalizes big-endian Base 58^4 `digits` in place as four independent
+/// chains, folding each chain's carry-out into the one above, as in [`sweep_64`].
+///
+/// A chain's carry-out is below 2^37, so past a fold's first digit the carry is
+/// below the radix and each digit wraps at most once: a compare, not a divide.
 #[inline]
-fn sweep<const D: usize>(acc: &mut [u64; D]) {
-    let mut carry = 0u64;
-    for slot in acc.iter_mut().rev() {
-        let val = *slot + carry;
-        *slot = val % RADIX_58_5;
-        carry = val / RADIX_58_5;
+fn sweep(digits: &mut [u64]) {
+    let mut carry = 0;
+    for chunk in digits.rchunks_mut(digits.len().div_ceil(4)) {
+        let mut own = 0;
+        for digit in chunk.iter_mut().rev() {
+            let val = *digit + own;
+            *digit = val % RADIX_58_4;
+            own = val / RADIX_58_4;
+        }
+
+        let Some((low, rest)) = chunk.split_last_mut() else {
+            continue;
+        };
+        let val = *low + carry;
+        *low = val % RADIX_58_4;
+        carry = val / RADIX_58_4;
+        for digit in rest.iter_mut().rev() {
+            if carry == 0 {
+                break;
+            }
+            let val = *digit + carry;
+            let wrap = val >= RADIX_58_4;
+            *digit = if wrap { val - RADIX_58_4 } else { val };
+            carry = u64::from(wrap);
+        }
+        carry += own;
     }
     debug_assert_eq!(carry, 0, "the top digit absorbs the final carry");
 }
 
-/// Packs big-endian Base 58^5 digits (`D` is even) into the `D / 2` little-endian
-/// Base 58^10 digits of `out`.
+/// Writes the four characters of a Base 58^4 digit.
 #[inline]
-fn pack_pairs<const D: usize>(acc: &[u64; D], out: &mut [u64]) -> usize {
-    for (n, slot) in out.iter_mut().enumerate() {
-        let k = D - 2 * n;
-        *slot = acc[k - 2] * RADIX_58_5 + acc[k - 1];
-    }
-
-    let mut count = out.len();
-    while count > 1 && out[count - 1] == 0 {
-        count -= 1;
-    }
-    count
+#[allow(clippy::cast_possible_truncation)]
+fn emit_quad(lut: &[u16; 3364], digit: u64, out: &mut [u8]) {
+    let digit = digit as u32;
+    let hi = u32::from(lut[(digit / 3364) as usize]);
+    let lo = u32::from(lut[(digit % 3364) as usize]);
+    out.copy_from_slice(&((hi << 16) | lo).to_be_bytes());
 }
 
-/// Encodes 1 to 56 bytes. Outlining this measured 4% slower on small inputs.
+/// Writes big-endian Base 58^4 `digits` into `dst`, returning the length.
+///
+/// The low `full` digits are always written whole: a constant trip count that
+/// unrolls. Inlined, since an outlined copy spills `digits` through memory.
+#[inline(always)]
+#[allow(clippy::inline_always)]
+fn write_limbs(config: &Config, digits: &[u64], full: usize, dst: &mut [u8]) -> usize {
+    let (head, body) = digits.split_at(digits.len() - full);
+    let start = head.iter().position(|&d| d != 0).unwrap_or(head.len() - 1);
+    let Some((&top, mid)) = head[start..].split_first() else {
+        return 0;
+    };
+
+    let top_len = digit_len(top);
+    let total_len = top_len + 4 * (mid.len() + body.len());
+    let (top_out, rest) = dst[..total_len].split_at_mut(top_len);
+    let (mid_out, body_out) = rest.split_at_mut(4 * mid.len());
+
+    let lut = &config.lut_58_squared;
+    for (window, &digit) in mid_out.chunks_exact_mut(4).zip(mid) {
+        emit_quad(lut, digit, window);
+    }
+    for (window, &digit) in body_out.chunks_exact_mut(4).zip(body) {
+        emit_quad(lut, digit, window);
+    }
+    emit_partial_block(config, top, top_out);
+
+    total_len
+}
+
+/// Encodes 1 to 63 bytes with a nonzero first byte. Outlining this measured 4%
+/// slower on small inputs.
 #[inline]
-fn process_small<const W: usize, const D: usize>(
+fn process_small<const W: usize, const G: usize>(
     src: &[u8],
     dst: &mut [u8],
     config: &Config,
 ) -> usize {
-    let words = load_words::<W>(src);
-    let acc = matrix::<W, D>(&words);
-    let mut digits = [0u64; DIGITS_FOR_W[14] / 2];
-    let n = pack_pairs::<D>(&acc, &mut digits[..D / 2]);
-    write_digits_to_string(config, &digits[..n], dst)
+    let acc = matrix::<W, G>(&load_words::<W>(src));
+    let live = LIVE_FOR_W[W];
+    write_limbs(
+        config,
+        &acc.as_flattened()[4 * G - live..],
+        FULL_FOR_W[W],
+        dst,
+    )
 }
 
 // ----------------------------------------------------------------------
 // General Arithmetic Kernel
 // ----------------------------------------------------------------------
+
+/// Converts 32 bytes into 12 normalized big-endian Base 58^5 digits, of which
+/// the top three are zero: [`TABLE_64`]'s low corner.
+#[inline]
+fn matrix_32(src: &[u8]) -> [u64; 12] {
+    let words = load_words::<8>(src);
+    let mut acc = [0u64; 12];
+    for (k, slot) in acc.iter_mut().enumerate() {
+        let mut sum = 0u64;
+        for (&x, row) in words.iter().zip(&TABLE_64[8..]) {
+            sum += u64::from(x) * u64::from(row[6 + k]);
+        }
+        *slot = sum;
+    }
+
+    let carry = chain(&mut acc, 0, 12, 0);
+    debug_assert_eq!(carry, 0, "32 bytes need only 9 digits");
+    acc
+}
 
 /// Converts one 64-byte block into 18 little-endian Base 58^5 limbs.
 #[inline]
@@ -649,8 +715,7 @@ fn process_general(mut src: &[u8], digits_5: &mut [u64], tmp: &mut [u64]) -> usi
     }
 
     if src.len() >= 32 {
-        // 32 bytes need 9 digits, so the top three of the twelve stay zero.
-        let acc = matrix::<8, { DIGITS_FOR_W[8] }>(&load_words::<8>(&src[..32]));
+        let acc = matrix_32(&src[..32]);
         for (slot, &d) in digits_5[..9].iter_mut().zip(acc.iter().rev()) {
             *slot = d;
         }
@@ -780,36 +845,28 @@ pub(crate) fn encode_slice(input: &[u8], dst: &mut [u8], config: &Config) -> Res
 
     // Each arm sizes its scratch to its length class, so zeroing stays proportional.
     let dst = &mut dst[zeros..];
-    let written = match src.len() {
-        64 => {
-            let src: &[u8; 64] = src.try_into().unwrap_or_else(|_| unreachable!());
-            encode_fixed_64(src, dst, config)
-        }
-        // Dispatched on word count.
-        len if len <= 56 => match len.div_ceil(4) {
-            1 => process_small::<1, { DIGITS_FOR_W[1] }>(src, dst, config),
-            2 => process_small::<2, { DIGITS_FOR_W[2] }>(src, dst, config),
-            3 => process_small::<3, { DIGITS_FOR_W[3] }>(src, dst, config),
-            4 => process_small::<4, { DIGITS_FOR_W[4] }>(src, dst, config),
-            5 => process_small::<5, { DIGITS_FOR_W[5] }>(src, dst, config),
-            6 => process_small::<6, { DIGITS_FOR_W[6] }>(src, dst, config),
-            7 => process_small::<7, { DIGITS_FOR_W[7] }>(src, dst, config),
-            8 => process_small::<8, { DIGITS_FOR_W[8] }>(src, dst, config),
-            9 => process_small::<9, { DIGITS_FOR_W[9] }>(src, dst, config),
-            10 => process_small::<10, { DIGITS_FOR_W[10] }>(src, dst, config),
-            11 => process_small::<11, { DIGITS_FOR_W[11] }>(src, dst, config),
-            12 => process_small::<12, { DIGITS_FOR_W[12] }>(src, dst, config),
-            13 => process_small::<13, { DIGITS_FOR_W[13] }>(src, dst, config),
-            _ => process_small::<14, { DIGITS_FOR_W[14] }>(src, dst, config),
+    let written = match src.len().div_ceil(4) {
+        1 => process_small::<1, { LANES_FOR_W[1] }>(src, dst, config),
+        2 => process_small::<2, { LANES_FOR_W[2] }>(src, dst, config),
+        3 => process_small::<3, { LANES_FOR_W[3] }>(src, dst, config),
+        4 => process_small::<4, { LANES_FOR_W[4] }>(src, dst, config),
+        5 => process_small::<5, { LANES_FOR_W[5] }>(src, dst, config),
+        6 => process_small::<6, { LANES_FOR_W[6] }>(src, dst, config),
+        7 => process_small::<7, { LANES_FOR_W[7] }>(src, dst, config),
+        8 => process_small::<8, { LANES_FOR_W[8] }>(src, dst, config),
+        9 => process_small::<9, { LANES_FOR_W[9] }>(src, dst, config),
+        10 => process_small::<10, { LANES_FOR_W[10] }>(src, dst, config),
+        11 => process_small::<11, { LANES_FOR_W[11] }>(src, dst, config),
+        12 => process_small::<12, { LANES_FOR_W[12] }>(src, dst, config),
+        13 => process_small::<13, { LANES_FOR_W[13] }>(src, dst, config),
+        14 => process_small::<14, { LANES_FOR_W[14] }>(src, dst, config),
+        15 => process_small::<15, { LANES_FOR_W[15] }>(src, dst, config),
+        16 => match src.try_into() {
+            Ok(block) => encode_fixed_64(block, dst, config),
+            Err(_) => process_small::<16, { LANES_FOR_W[16] }>(src, dst, config),
         },
-        // Zero-extending is exact and beats the two widest matrix classes.
-        len if len < 64 => {
-            let mut padded = [0u8; 64];
-            padded[64 - len..].copy_from_slice(src);
-            encode_fixed_64(&padded, dst, config)
-        }
-        len if len <= 128 => encode_scratch::<SMALL_LIMBS>(src, dst, config),
-        len if len <= 320 => encode_scratch::<MEDIUM_LIMBS>(src, dst, config),
+        17..=32 => encode_scratch::<SMALL_LIMBS>(src, dst, config),
+        33..=80 => encode_scratch::<MEDIUM_LIMBS>(src, dst, config),
         _ => encode_scratch::<LARGE_LIMBS>(src, dst, config),
     };
 
@@ -920,14 +977,12 @@ mod tests {
     /// Const generators only run at compile time otherwise; this gives them coverage.
     #[test]
     fn table_generators_match_the_precomputed_consts() {
-        assert_eq!(generate_weights::<16, 18>(), TABLE_64);
+        assert_eq!(generate_weights::<16, 18>(RADIX_58_5), TABLE_64);
+        let small: [[u32; 24]; 16] = generate_weights(RADIX_58_4);
+        for (row, grouped) in small.iter().zip(&TABLE_SMALL) {
+            assert_eq!(row[..], grouped.as_flattened()[..]);
+        }
         assert_eq!(pow2_512_base_58_5(), P_512);
-    }
-
-    #[test]
-    fn sub_table_matches_direct_call() {
-        assert_eq!(sub_table::<1, 4>(), Tab::<1, 4>::T);
-        assert_eq!(sub_table::<14, 16>(), Tab::<14, 16>::T);
     }
 
     #[test]
@@ -1002,107 +1057,66 @@ mod tests {
         assert!(limbs(1024) <= LARGE_LIMBS, "large class too tight");
     }
 
-    /// Digits needed to write the largest `W`-word value in Base 58^5.
-    fn digits_needed(w: usize) -> usize {
-        let mut v = max_w_word_value(w);
+    /// Base `radix` digits needed to write `2^bits`, minus one: those of
+    /// `2^bits - 1` when `full` is false.
+    fn digits_of_pow2(bits: usize, radix: u64, full: bool) -> usize {
+        // Little-endian base-2^32 limbs.
+        let mut v = vec![0u64; bits / 32 + 1];
+        v[bits / 32] = 1 << (bits % 32);
+        if !full {
+            let mut i = 0;
+            while v[i] == 0 {
+                v[i] = u64::from(u32::MAX);
+                i += 1;
+            }
+            v[i] -= 1;
+        }
+
         let mut n = 0;
-        while !v.is_empty() {
-            v = div_small(&v, RADIX_58_5);
+        while v.iter().any(|&x| x != 0) {
+            let mut rem = 0u64;
+            for x in v.iter_mut().rev() {
+                let cur = (rem << 32) | *x;
+                *x = cur / radix;
+                rem = cur % radix;
+            }
             n += 1;
         }
-        n
-    }
-
-    /// `2^(32*w) - 1` as little-endian base-2^32 limbs.
-    fn max_w_word_value(w: usize) -> Vec<u64> {
-        vec![u64::from(u32::MAX); w]
-    }
-
-    fn div_small(v: &[u64], d: u64) -> Vec<u64> {
-        let mut out = vec![0u64; v.len()];
-        let mut rem = 0u64;
-        for i in (0..v.len()).rev() {
-            let cur = (rem << 32) | v[i];
-            out[i] = cur / d;
-            rem = cur % d;
-        }
-        while out.last() == Some(&0) {
-            out.pop();
-        }
-        out
+        if full { n - 1 } else { n }
     }
 
     #[test]
-    fn digits_for_w_is_lane_aligned_and_sufficient() {
-        for w in 1..=14 {
-            let d = DIGITS_FOR_W[w];
-            assert_eq!(d % 4, 0, "W={w}: D must be a whole number of 4-wide lanes");
-            assert!(d <= 18, "W={w}: D={d} exceeds TABLE_64's 18 columns");
-            assert!(
-                d >= digits_needed(w),
-                "W={w}: D={d} cannot hold {} digits",
-                digits_needed(w)
+    fn small_tables_match_their_definitions() {
+        for w in 1..=16 {
+            let live = LIVE_FOR_W[w];
+            assert_eq!(
+                live,
+                digits_of_pow2(32 * w, RADIX_58_4, false),
+                "LIVE W={w}"
             );
+            assert_eq!(
+                FULL_FOR_W[w],
+                digits_of_pow2(32 * w - 32, RADIX_58_4, true),
+                "FULL W={w}"
+            );
+            assert_eq!(LANES_FOR_W[w], live.div_ceil(4), "LANES W={w}");
         }
     }
 
     #[test]
-    fn sub_table_drops_only_zero_columns() {
-        // Taking the low D columns is exact only if everything above them is zero.
-        for w in 1..=14usize {
-            let d = DIGITS_FOR_W[w];
-            for r in (16 - w)..16 {
-                for (k, &entry) in TABLE_64[r].iter().enumerate().take(18 - d) {
-                    assert_eq!(entry, 0, "W={w}: TABLE_64[{r}][{k}] would be dropped");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn matrix_columns_cannot_overflow_u64() {
-        // Worst case: every input word is u32::MAX. Mirrors `matrix`'s batching:
-        // one batch to W=11, then a split at W/2.
-        let x = u64::from(u32::MAX);
-        for w in 1..=14usize {
-            let d = DIGITS_FOR_W[w];
-            let rows: Vec<usize> = ((16 - w)..16).collect();
-            let col_sum = |batch: &[usize], k: usize| -> u128 {
-                batch
-                    .iter()
-                    .map(|&r| u128::from(x) * u128::from(TABLE_64[r][18 - d + k]))
-                    .sum()
-            };
-            let limit = u128::from(u64::MAX);
-            if w <= 11 {
-                for k in 0..d {
-                    assert!(col_sum(&rows, k) <= limit, "W={w} col {k} overflows");
-                }
-            } else {
-                // `matrix` accumulates the low half first, sweeps, then folds in
-                // the high half on top of digits already below the radix.
-                let half = w / 2;
-                for k in 0..d {
-                    assert!(
-                        col_sum(&rows[half..], k) <= limit,
-                        "W={w} first batch col {k}"
-                    );
-                    assert!(
-                        col_sum(&rows[..half], k) + u128::from(RADIX_58_5) <= limit,
-                        "W={w} second batch col {k}"
-                    );
-                }
-            }
+    fn small_matrix_columns_cannot_overflow_u64() {
+        // All sixteen rows at u32::MAX, plus the largest carry a sweep adds.
+        let x = u128::from(u32::MAX);
+        for k in 0..24 {
+            let col: u128 = TABLE_SMALL
+                .iter()
+                .map(|row| x * u128::from(row.as_flattened()[k]))
+                .sum();
+            assert!(col + (1 << 37) <= u128::from(u64::MAX), "column {k}");
         }
     }
 }
 
-/// Kani proof harnesses for individual encoder kernels (`cargo kani`).
-///
-/// Each harness calls a private kernel with a fixed-size array so lengths stay
-/// compile-time constants for CBMC; going through the public `AsRef<[u8]>`
-/// entry point left loops unbounded, and a whole-pipeline harness ran out of
-/// memory.
 #[cfg(kani)]
 mod kani_tests {
     use super::*;
@@ -1134,14 +1148,31 @@ mod kani_tests {
         }
     }
 
-    /// The 32-byte matrix leaves every digit below the radix, so each packed
-    /// pair fits the 10 characters `digit_len` and `emit_partial_block` assume,
-    /// and its top three digits at zero, for all 32-byte inputs.
+    /// The small kernel at 32 bytes leaves every live digit below 58^4, so each
+    /// is exactly two `lut_58_squared` entries, and the dead ones at zero.
+    #[kani::proof]
+    #[kani::unwind(13)]
+    fn small_matrix_32_digits_are_normalized() {
+        let src: [u8; 32] = kani::any();
+        let acc = matrix::<8, { LANES_FOR_W[8] }>(&load_words::<8>(&src));
+        let (dead, live) = acc
+            .as_flattened()
+            .split_at(4 * LANES_FOR_W[8] - LIVE_FOR_W[8]);
+
+        assert!(dead.iter().all(|&d| d == 0), "dead digits must stay zero");
+        assert!(
+            live.iter().all(|&d| d < RADIX_58_4),
+            "digits must be normalized"
+        );
+    }
+
+    /// The general kernel's 32-byte head leaves every digit below the radix and
+    /// its top three at zero, for all 32-byte inputs.
     #[kani::proof]
     #[kani::unwind(13)]
     fn matrix_32_digits_are_normalized() {
         let src: [u8; 32] = kani::any();
-        let acc = matrix::<8, { DIGITS_FOR_W[8] }>(&load_words::<8>(&src));
+        let acc = matrix_32(&src);
 
         assert!(
             acc[..3].iter().all(|&d| d == 0),

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.4.3
+
+### Changed
+
+- Encoding of 1 to 63 bytes uses Base 58^4 digits, each written as two
+  `lut_58_squared` entries, so one kernel covers every length below 64.
+  Measured 13–23% faster at 16, 32 and 48 bytes; 64 bytes and up are unchanged.
+
 ## 0.4.2
 
 ### Changed

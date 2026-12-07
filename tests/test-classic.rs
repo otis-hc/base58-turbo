@@ -269,8 +269,8 @@ fn test_debug_shows_only_the_alphabet() {
 // 4. Kernel & Scratch-Class Boundaries
 // ======================================================================
 //
-// The encoder dispatches the matrix kernel up to 56 bytes, the fixed 64-byte
-// kernel for 57..=64, and general-kernel scratch classes up to 128, 320 and 1024
+// The encoder dispatches the matrix kernel below 64 bytes, the fixed 64-byte
+// kernel at 64, and general-kernel scratch classes up to 128, 320 and 1024
 // bytes. The decoder's classes switch at 64 and 512 characters (about 46 and 375
 // bytes). These lengths and their neighbours are where an off-by-one would show.
 
@@ -428,15 +428,17 @@ fn test_vs_five8_crate_bitcoin() {
 // ======================================================================
 
 /// Worst-case shapes at every length the small kernels own: all-max bytes push
-/// the column sums to their limit, a lone low bit gives the shortest output.
+/// the column sums to their limit, a lone low bit gives the shortest output,
+/// and a lone top byte the shortest one a length can have.
 #[test]
 fn encode_matches_reference_for_structured_inputs() {
     let alphabet = *BITCOIN.config().alphabet();
     for len in 1..=64usize {
-        let shapes: [Vec<u8>; 5] = [
+        let shapes: [Vec<u8>; 6] = [
             rng().random_iter().take(len).collect(),
             vec![0xff; len],
             (0..len).map(|i| u8::from(i + 1 == len)).collect(),
+            (0..len).map(|i| u8::from(i == 0)).collect(),
             (0..len)
                 .map(|i| if i < len / 2 { 0 } else { 0xff })
                 .collect(),
