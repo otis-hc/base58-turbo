@@ -9,10 +9,8 @@ use crate::decode::{parse_chunk, parse_chunk_10};
 use crate::encode::{emit_full_block, emit_partial_block};
 use crate::{Error, MONERO, RADIX_58_10};
 
-#[cfg(feature = "std")]
-use std::string::String;
-#[cfg(feature = "std")]
-use std::vec::Vec;
+#[cfg(feature = "alloc")]
+use alloc::{string::String, vec, vec::Vec};
 
 /// Encoded width of a block, indexed by its byte count.
 const XMR_ENCODED_SIZES: [usize; 9] = [0, 2, 3, 5, 6, 7, 9, 10, 11];
@@ -156,7 +154,7 @@ pub fn decode_into<T: AsRef<[u8]>>(input: T, output: &mut [u8]) -> Result<usize,
 ///
 /// Returns [`Error::InputTooBig`] only if the output would exceed `isize::MAX`
 /// bytes, which needs an input of about 1.5 GB on a 32-bit target.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub fn encode<T: AsRef<[u8]>>(input: T) -> Result<String, Error> {
     let input = input.as_ref();
     let len = encoded_len(input.len());
@@ -175,7 +173,7 @@ pub fn encode<T: AsRef<[u8]>>(input: T) -> Result<String, Error> {
 ///
 /// Returns [`Error::InvalidCharacter`] under the same conditions as
 /// [`decode_into`].
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub fn decode<T: AsRef<[u8]>>(input: T) -> Result<Vec<u8>, Error> {
     let input = input.as_ref();
     let mut out = vec![0u8; decoded_len(input.len()).ok_or(Error::InvalidCharacter)?];

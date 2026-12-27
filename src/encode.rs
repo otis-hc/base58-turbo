@@ -1,6 +1,8 @@
 //! Base58 encoding kernels behind [`crate::Engine`].
 
 use crate::{Config, Error, POW_58, RADIX_58_4, RADIX_58_5};
+#[cfg(feature = "alloc")]
+use alloc::vec;
 
 // ----------------------------------------------------------------------
 // Table Generation
@@ -883,7 +885,7 @@ pub(crate) fn encode_slice(input: &[u8], dst: &mut [u8], config: &Config) -> Res
 /// Returns [`Error::BufferTooSmall`] if `dst` is shorter than
 /// [`crate::Engine::encoded_len`] of the input, or [`Error::InputTooBig`] if the
 /// scratch would exceed `isize::MAX` bytes (about 1 GB of input on 32-bit).
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub(crate) fn encode_slice_unbounded(
     input: &[u8],
     dst: &mut [u8],
@@ -993,7 +995,7 @@ mod tests {
 
     /// The no-block path is otherwise only reached via a long zero prefix.
     #[test]
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     fn process_general_below_64_bytes_matches_public_api() {
         use rand::{RngExt, rng};
 
@@ -1012,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     fn encode_kernels_reject_bad_sizes() {
         let cfg = BITCOIN.config();
         let mut dst = [0u8; 4096];
@@ -1041,7 +1043,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     fn encode_unbounded_all_zero_large_input() {
         let input = vec![0u8; 2000];
         let encoded = BITCOIN.encode(&input).unwrap();

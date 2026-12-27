@@ -5,6 +5,8 @@
 //! entries, and that sum doubles as the validity check (see `BAD_DIGIT`).
 
 use crate::{BAD_DIGIT, Config, Error, POW_58, RADIX_58_4, RADIX_58_10};
+#[cfg(feature = "alloc")]
+use alloc::vec;
 
 // ----------------------------------------------------------------------
 // Scratch Sizing
@@ -19,7 +21,7 @@ const MAX_WORDS: usize = 128;
 
 /// Longest payload that always fits `MAX_WORDS`: `floor(8192 / log2(58))`.
 /// Anything longer is rejected by [`decode_slice`] only after most of the work.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub(crate) const MAX_FIT_CHARS: usize = 1398;
 
 const _: () = assert!(MAX_WORDS + 2 <= LARGE_WORDS, "large class too tight");
@@ -535,7 +537,7 @@ pub(crate) fn decode_slice(input: &[u8], dst: &mut [u8], config: &Config) -> Res
 ///
 /// Returns [`Error::BufferTooSmall`] if `dst` is not large enough, or
 /// [`Error::InvalidCharacter`] if `input` contains a character outside the alphabet.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub(crate) fn decode_slice_unbounded(
     input: &[u8],
     dst: &mut [u8],
@@ -698,7 +700,7 @@ mod tests {
 
     /// The largest payload of `MAX_FIT_CHARS` characters fits; one more does not.
     #[test]
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     fn max_fit_chars_is_exact() {
         let mut out = vec![0u8; 2048];
         let fits = "z".repeat(MAX_FIT_CHARS);
@@ -711,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     fn decode_slice_unbounded_rejects_buffer_too_small() {
         let mut dst = [0u8; 1];
         assert_eq!(
@@ -754,7 +756,7 @@ mod tests {
     /// A buffer sized to the actual output catches a one-byte overrun from the
     /// constant-size copies in the emit tail, which `decoded_len`'s slack hides.
     #[test]
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     fn decode_slice_stays_inside_a_tight_buffer() {
         use rand::{RngExt, rng};
 

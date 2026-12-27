@@ -98,8 +98,8 @@ Don't use it on secrets such as private keys where timing or memory disclosure m
 
 **MSRV?** Rust 1.87.
 
-**`no_std`?** Disable the default `std` feature. The allocating `encode` / `decode` go away
-and the `_into` APIs remain.
+**`no_std`?** Disable the default features, and enable `alloc` for the `String` and `Vec`
+functions. The `_into` APIs need neither.
 
 **Stability?** Semantic Versioning. While at `0.x`, breaking changes bump the minor
 version.

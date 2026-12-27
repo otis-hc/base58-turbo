@@ -14,7 +14,7 @@
 //!
 //! ### Basic API (Allocating)
 //!
-//! Standard usage for general applications. Requires the `std` feature (enabled by default).
+//! Standard usage for general applications. Requires the `alloc` feature (enabled by default).
 //!
 //! ```rust
 //! use base58_turbo::BITCOIN;
@@ -60,7 +60,8 @@
 //!
 //! | Feature | Default | Description |
 //! |---------|---------|-------------|
-//! | **`std`** | **Yes** | Enables `String` and `Vec` support. Disable this for `no_std` environments. |
+//! | **`alloc`** | **Yes** | Enables the `String` and `Vec` functions. |
+//! | **`std`** | **Yes** | Enables `alloc`. |
 //!
 //! ## Safety & Verification
 //!
@@ -80,13 +81,16 @@
 //! zeroed afterwards. Do not use it on secret material, such as private keys,
 //! where timing or memory disclosure matters.
 
-#![cfg_attr(not(any(feature = "std", test)), no_std)]
+#![cfg_attr(not(test), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(issue_tracker_base_url = "https://tee-git.com/hacer-bark/base58-turbo/issues/")]
 #![forbid(elided_lifetimes_in_paths, unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
-#[cfg(all(doctest, feature = "std"))]
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
+#[cfg(all(doctest, feature = "alloc"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
@@ -95,11 +99,13 @@ pub mod xmr;
 mod decode;
 mod encode;
 
+#[cfg(feature = "alloc")]
+use alloc::{string::String, vec, vec::Vec};
 use decode::decode_slice;
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 use decode::{MAX_FIT_CHARS, decode_slice_unbounded};
 use encode::encode_slice;
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 use encode::encode_slice_unbounded;
 
 // ======================================================================
@@ -497,7 +503,7 @@ impl Engine {
     }
 
     // ========================================================================
-    // Allocating APIs (std)
+    // Allocating APIs
     // ========================================================================
 
     /// Encodes `input` into a newly allocated `String`.
@@ -519,7 +525,7 @@ impl Engine {
     /// assert_eq!(BITCOIN.encode(b"Hello World").unwrap(), "JxF12TrwUP45BMd");
     /// ```
     #[inline]
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     pub fn encode<T: AsRef<[u8]>>(&self, input: T) -> Result<String, Error> {
         let input = input.as_ref();
         if input.is_empty() {
@@ -562,7 +568,7 @@ impl Engine {
     /// assert!(BITCOIN.decode("0OIl").is_err());
     /// ```
     #[inline]
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     pub fn decode<T: AsRef<[u8]>>(&self, input: T) -> Result<Vec<u8>, Error> {
         let input = input.as_ref();
         if input.is_empty() {

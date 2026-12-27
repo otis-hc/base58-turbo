@@ -1,6 +1,6 @@
 [package]
 name = "base58-turbo"
-version = "0.4.3"
+version = "0.4.4"
 rust-version = "1.87"
 edition = "2024"
 readme = "README.md"
@@ -19,7 +19,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["std"]
-std = []
+std = ["alloc"]
+# `String` and `Vec` functions.
+alloc = []
 
 [dev-dependencies]
 rand = "0.10"

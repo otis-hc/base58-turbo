@@ -1,10 +1,21 @@
 # Changelog
 
-All notable changes to this project are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to this project will be documented in this file.
 
-## 0.4.3
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Pre-1.0, a minor bump (`0.x`) is where breaking changes land; patch releases stay
+compatible.
+
+## 0.4.4
+
+### Added
+
+- `alloc` feature: the `String` and `Vec` functions without `std`, which now only
+  enables it.
+
+## [0.4.3] - 2026-12-07
 
 ### Changed
 
@@ -12,7 +23,7 @@ All notable changes to this project are documented here. The format follows
   `lut_58_squared` entries, so one kernel covers every length below 64.
   Measured 13–23% faster at 16, 32 and 48 bytes; 64 bytes and up are unchanged.
 
-## 0.4.2
+## [0.4.2] - 2026-11-27
 
 ### Changed
 
@@ -30,7 +41,7 @@ All notable changes to this project are documented here. The format follows
 - The crate docs' license badge linked to the removed `LICENSE` file.
 - `Engine::decoded_len` docs gave the wrong reason for the bound.
 
-## 0.4.1
+## [0.4.1] - 2026-11-26
 
 ### Changed
 
@@ -38,7 +49,7 @@ All notable changes to this project are documented here. The format follows
   [tee-git.com/hacer-bark/base58-turbo](https://tee-git.com/hacer-bark/base58-turbo).
 - A shorter README.
 
-## 0.4.0
+## [0.4.0] - 2026-09-26
 
 ### Removed
 
@@ -93,7 +104,7 @@ All notable changes to this project are documented here. The format follows
   describe the removed `unsafe-simd` feature or the old 1024-byte limit on the
   allocating API.
 
-## 0.3.0
+## [0.3.0] - 2026-08-15
 
 ### Added
 
@@ -104,7 +115,7 @@ All notable changes to this project are documented here. The format follows
 - A matrix encode kernel for short inputs and a weight-matrix decode path for
   payloads up to 24 characters.
 
-## 0.2.0
+## [0.2.0] - 2026-08-05
 
 ### Added
 
@@ -124,7 +135,7 @@ All notable changes to this project are documented here. The format follows
 - **Breaking:** the public `unsafe` kernels `encode_slice_unsafe` and
   `decode_slice_unsafe`.
 
-## 0.1.0
+## [0.1.0] - 2026-04-27
 
 ### Added
 
@@ -135,3 +146,11 @@ All notable changes to this project are documented here. The format follows
 - `no_std` support by disabling the default `std` feature.
 - Optional `serde` feature.
 - MSRV: Rust 1.87.
+
+[0.4.3]: https://crates.io/crates/base58-turbo/0.4.3
+[0.4.2]: https://crates.io/crates/base58-turbo/0.4.2
+[0.4.1]: https://crates.io/crates/base58-turbo/0.4.1
+[0.4.0]: https://crates.io/crates/base58-turbo/0.4.0
+[0.3.0]: https://crates.io/crates/base58-turbo/0.3.0
+[0.2.0]: https://crates.io/crates/base58-turbo/0.2.0
+[0.1.0]: https://crates.io/crates/base58-turbo/0.1.0
